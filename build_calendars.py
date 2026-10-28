@@ -58,15 +58,17 @@ VTIMEZONE = [
 ]
 
 
-def fetch_csv(url, attempts=3):
+def fetch_csv(url, attempts=5):
     for i in range(attempts):
         try:
             with urllib.request.urlopen(url, timeout=30) as r:
                 return list(csv.DictReader(io.StringIO(r.read().decode("utf-8-sig"))))
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError) as e:
             if i == attempts - 1:
                 raise
-            time.sleep(2 ** i)
+            delay = 5 * 2 ** i
+            print(f"Fetch failed ({e}); retrying in {delay}s...", file=sys.stderr)
+            time.sleep(delay)
 
 
 def is_swim_course(title):
