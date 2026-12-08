@@ -21,14 +21,19 @@
 <h1><!-- {{pool_name}} --></h1>
 <p class="meta"><!-- {{pool_address_line}} --></p>
 <p>Subscribe to any of the free drop-in swim schedules below and the sessions at this pool will appear — and keep updating — in Apple Calendar, Google Calendar, or Outlook.</p>
-<ul>
+<ul class="calendars">
 <!-- {{calendars_html}} -->
 </ul>
+<h2>This week</h2>
+<div class="schedule">
+<!-- {{schedule_html}} -->
+</div>
 <p><!-- {{city_link_line}} --></p>
 <footer>
   <p>Schedule and facility data from the <a href="https://open.toronto.ca/">City of Toronto Open Data Portal</a>, used under the <a href="https://open.toronto.ca/about/frequently-asked-questions/">Open Government Licence – Toronto</a>. This site is not affiliated with the City of Toronto.</p>
   <p>Schedules can change at short notice for closures, holidays, and maintenance. Always confirm with the official <a href="https://www.toronto.ca/explore-enjoy/parks-recreation/program-activities/swim-water-activities/swimming-water-play/">City swimming page</a> before heading out.</p>
   <p><a href="https://github.com/ttarabula/toronto-pool-calendars">Source on GitHub</a></p>
 </footer>
+<script src="../../schedule.js" defer></script>
 </body>
 </html>

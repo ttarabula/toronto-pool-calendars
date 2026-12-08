@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -36,6 +36,12 @@ FACILITIES_CSV_URL = (
 SWIM_KEYWORDS = ("swim", "aqua", "water", "pool", "dive")
 TZ = ZoneInfo("America/Toronto")
 UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "toronto-pool-calendars.v1")
+ALL_SLUG = "all"
+ALL_TITLE = "All programs"
+SCHEDULE_DAYS_POOL = 7
+# The index only needs "today", but the build lands mid-morning, so ship the
+# next day too and let schedule.js pick whichever is current in the browser.
+SCHEDULE_DAYS_INDEX = 2
 
 VTIMEZONE = [
     "BEGIN:VTIMEZONE",
@@ -97,6 +103,27 @@ def to_dt(date_str, hour, minute):
     )
 
 
+def session_start(row):
+    return to_dt(row["First Date"], row["Start Hour"], row["Start Minute"])
+
+
+def session_end(row):
+    return to_dt(row["First Date"], row["End Hour"], row["End Min"])
+
+
+def fmt_clock(dt, ampm=True):
+    text = f"{dt.hour % 12 or 12}:{dt.minute:02d}"
+    if ampm:
+        text += " AM" if dt.hour < 12 else " PM"
+    return text
+
+
+def fmt_time_range(start, end):
+    """'7:00–8:30 AM', or '11:30 AM–1:00 PM' when the range crosses noon."""
+    same_half = (start.hour < 12) == (end.hour < 12)
+    return f"{fmt_clock(start, ampm=not same_half)}–{fmt_clock(end)}"
+
+
 def fmt_dt(dt):
     return dt.strftime("%Y%m%dT%H%M%S")
 
@@ -108,9 +135,13 @@ def escape_ics(text):
                 .replace("\n", "\\n"))
 
 
-def build_ics(sessions, course_title, location_name, location_address, location_url):
+def build_ics(sessions, calendar_title, location_name, location_address, location_url,
+              uid_salt=""):
+    """Event SUMMARY comes from each row, so one builder serves both per-course
+    and combined calendars. uid_salt keeps the combined feed's UIDs distinct
+    from the per-course feeds (an empty salt preserves the original UIDs)."""
     now_utc = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    calname = f"{course_title} — {location_name}"
+    calname = f"{calendar_title} — {location_name}"
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -123,9 +154,9 @@ def build_ics(sessions, course_title, location_name, location_address, location_
     ]
 
     for row in sessions:
-        start = to_dt(row["First Date"], row["Start Hour"], row["Start Minute"])
-        end = to_dt(row["First Date"], row["End Hour"], row["End Min"])
-        uid = uuid.uuid5(UID_NAMESPACE, row["_id"]).hex
+        start = session_start(row)
+        end = session_end(row)
+        uid = uuid.uuid5(UID_NAMESPACE, uid_salt + row["_id"]).hex
 
         age_min = (row.get("Age Min") or "").strip()
         age_max = (row.get("Age Max") or "").strip()
@@ -155,7 +186,7 @@ def build_ics(sessions, course_title, location_name, location_address, location_
             f"DTSTAMP:{now_utc}",
             f"DTSTART;TZID=America/Toronto:{fmt_dt(start)}",
             f"DTEND;TZID=America/Toronto:{fmt_dt(end)}",
-            f"SUMMARY:{escape_ics(course_title)}",
+            f"SUMMARY:{escape_ics(row['Course Title'])}",
             f"DESCRIPTION:{escape_ics(description)}",
             f"LOCATION:{escape_ics(location_address or location_name)}",
             "END:VEVENT",
@@ -180,17 +211,26 @@ def main():
     today_iso = datetime.now(TZ).date().isoformat()
 
     groups = {}
-    for row in drop_in:
+    seen_slots = set()
+    # Upstream lists some sessions twice under different "Section"s (e.g. both
+    # "Swim - Drop-In" and "Reserve a Spot - ..."). Keep the lowest _id per slot.
+    for row in sorted(drop_in, key=lambda r: int(r["_id"])):
         if not is_swim_course(row["Course Title"]):
             continue
         if row["First Date"] < today_iso:
             continue
+        slot = (row["Location ID"], row["Course Title"], row["First Date"],
+                row["Start Hour"], row["Start Minute"], row["End Hour"], row["End Min"])
+        if slot in seen_slots:
+            continue
+        seen_slots.add(slot)
         key = (row["Location ID"], row["Course Title"])
         groups.setdefault(key, []).append(row)
 
     pools = {}
+    pool_rows = {}
     for (loc_id, course), rows in sorted(groups.items()):
-        rows.sort(key=lambda r: (r["First Date"], int(r["Start Hour"]), int(r["Start Minute"])))
+        rows.sort(key=session_start)
         fac = facilities.get(loc_id)
         loc_name = prettify(fac["ASSET_NAME"]) if fac else f"Location {loc_id}"
         loc_addr = prettify(fac.get("ADDRESS", "")) if fac else ""
@@ -205,15 +245,6 @@ def main():
         ics = build_ics(rows, course, loc_name, loc_addr, loc_url)
         (pool_dir / f"{slug}.ics").write_text(ics, encoding="utf-8")
 
-        first = rows[0]
-        next_dt = to_dt(first["First Date"], first["Start Hour"], first["Start Minute"])
-        hour12 = next_dt.hour % 12 or 12
-        ampm = "AM" if next_dt.hour < 12 else "PM"
-        next_label = (
-            f"{next_dt.strftime('%a %b')} {next_dt.day}, "
-            f"{hour12}:{next_dt.minute:02d} {ampm}"
-        )
-
         pool = pools.setdefault(loc_id, {
             "id": loc_id,
             "name": loc_name,
@@ -222,13 +253,19 @@ def main():
             "coords": loc_coords,
             "calendars": [],
         })
-        pool["calendars"].append({
-            "course_title": course,
-            "slug": slug,
-            "ics_path": f"pools/{loc_id}/{slug}.ics",
-            "session_count": len(rows),
-            "next_session": next_label,
-        })
+        pool["calendars"].append(_calendar_entry(loc_id, course, slug, rows))
+        pool_rows.setdefault(loc_id, []).extend(rows)
+
+    # Combined per-pool feed, only where it adds something over a single course.
+    for loc_id, pool in pools.items():
+        rows = pool_rows[loc_id]
+        rows.sort(key=session_start)
+        if len(pool["calendars"]) < 2:
+            continue
+        ics = build_ics(rows, ALL_TITLE, pool["name"], pool["address"], pool["url"],
+                        uid_salt="all:")
+        (out / "pools" / loc_id / f"{ALL_SLUG}.ics").write_text(ics, encoding="utf-8")
+        pool["all_calendar"] = _calendar_entry(loc_id, ALL_TITLE, ALL_SLUG, rows)
 
     pools_list = sorted(pools.values(), key=lambda p: p["name"])
     for p in pools_list:
@@ -251,8 +288,19 @@ def main():
         file=sys.stderr,
     )
 
-    render_site(out, pools_list, manifest["generated_at"], total_cals)
+    render_site(out, pools_list, pool_rows, manifest["generated_at"], total_cals)
     sanity_check(pools_list, total_cals)
+
+
+def _calendar_entry(loc_id, title, slug, rows):
+    next_dt = session_start(rows[0])
+    return {
+        "course_title": title,
+        "slug": slug,
+        "ics_path": f"pools/{loc_id}/{slug}.ics",
+        "session_count": len(rows),
+        "next_session": f"{next_dt.strftime('%a %b')} {next_dt.day}, {fmt_clock(next_dt)}",
+    }
 
 
 def _render(template_name, **subs):
@@ -272,7 +320,7 @@ def _calendar_li(cal, pool_id, ics_href):
         + urllib.parse.quote(https_url, safe="")
     )
     return (
-        "<li>"
+        f'<li{' class="all"' if slug == ALL_SLUG else ""}>'
         f'<span class="course">{course}</span>'
         f'<span class="count">{cal["session_count"]} upcoming</span>'
         f'<a class="cta" href="{html.escape(webcal_url)}">Subscribe</a>'
@@ -281,6 +329,40 @@ def _calendar_li(cal, pool_id, ics_href):
         f'<span class="next">next: {html.escape(cal["next_session"])}</span>'
         "</li>"
     )
+
+
+def _calendar_lis(pool, href_prefix):
+    cals = ([pool["all_calendar"]] if "all_calendar" in pool else []) + pool["calendars"]
+    return "\n".join(
+        _calendar_li(c, pool["id"], f"{href_prefix}{c['slug']}.ics") for c in cals
+    )
+
+
+def _schedule_html(rows, start_date, days, show_empty):
+    """Day-by-day session list. With show_empty, every day in the window gets a
+    block so schedule.js can say "no swims today" rather than skip to tomorrow."""
+    by_date = {}
+    for row in rows:
+        by_date.setdefault(row["First Date"], []).append(row)
+    blocks = []
+    for offset in range(days):
+        day = start_date + timedelta(days=offset)
+        iso = day.isoformat()
+        items = []
+        for row in by_date.get(iso, []):
+            start, end = session_start(row), session_end(row)
+            items.append(
+                f'<li data-start="{iso}T{start:%H:%M}" data-end="{iso}T{end:%H:%M}">'
+                f'<span class="time">{fmt_time_range(start, end)}</span> '
+                f'{html.escape(row["Course Title"])}</li>'
+            )
+        if not items and not show_empty:
+            continue
+        body = (f'<ul class="sessions">{"".join(items)}</ul>' if items
+                else '<p class="none">No drop-in swims.</p>')
+        label = f"{day.strftime('%a %b')} {day.day}"
+        blocks.append(f'<div class="day" data-date="{iso}"><h3>{label}</h3>{body}</div>')
+    return "".join(blocks) or '<p class="none">No drop-in swims this week.</p>'
 
 
 def _search_text(pool):
@@ -320,13 +402,13 @@ def _address_html(address, pool_name="", coords=None):
     return f'<a href="{href}" target="_blank" rel="noopener">{html.escape(address)}</a>'
 
 
-def render_site(out, pools_list, generated_at_iso, total_cals):
+def render_site(out, pools_list, pool_rows, generated_at_iso, total_cals):
+    today = datetime.now(TZ).date()
+
     # Per-pool pages
     for pool in pools_list:
         pool_id = pool["id"]
-        lis = "\n".join(
-            _calendar_li(c, pool_id, f"{c['slug']}.ics") for c in pool["calendars"]
-        )
+        lis = _calendar_lis(pool, "")
         address_line = _address_html(pool["address"], pool["name"], pool.get("coords"))
         city_link = (
             f'<a href="{html.escape(pool["url"])}">Official City of Toronto page for this pool</a>'
@@ -344,6 +426,8 @@ def render_site(out, pools_list, generated_at_iso, total_cals):
             canonical_url=f"{SITE_URL}/pools/{pool_id}/",
             meta_description=html.escape(meta_desc),
             calendars_html=lis,
+            schedule_html=_schedule_html(pool_rows[pool_id], today, SCHEDULE_DAYS_POOL,
+                                         show_empty=False),
             city_link_line=city_link,
         )
         (out / "pools" / pool_id / "index.html").write_text(rendered, encoding="utf-8")
@@ -353,20 +437,26 @@ def render_site(out, pools_list, generated_at_iso, total_cals):
     for pool in pools_list:
         pool_id = pool["id"]
         name = html.escape(pool["name"])
-        lis = "\n".join(
-            _calendar_li(c, pool_id, f"pools/{pool_id}/{c['slug']}.ics")
-            for c in pool["calendars"]
-        )
+        lis = _calendar_lis(pool, f"pools/{pool_id}/")
         addr_inner = _address_html(pool["address"], pool["name"], pool.get("coords"))
-        addr_html = f'<p class="meta">{addr_inner}</p>' if addr_inner else ""
+        meta_parts = [addr_inner] if addr_inner else []
+        meta_parts.append(f'<a href="pools/{pool_id}/">Weekly schedule</a>')
+        schedule = _schedule_html(pool_rows[pool_id], today, SCHEDULE_DAYS_INDEX,
+                                  show_empty=True)
+        n = len(pool["calendars"])
+        coords = pool.get("coords")
+        geo_attrs = f' data-lat="{coords[0]}" data-lng="{coords[1]}"' if coords else ""
         sections.append(
-            f'<section data-search="{html.escape(_search_text(pool), quote=True)}">'
-            f'<h2><a href="pools/{pool_id}/">{name}</a></h2>'
-            f"{addr_html}"
-            f"<ul>{lis}</ul>"
-            "</section>"
+            f'<details data-search="{html.escape(_search_text(pool), quote=True)}"{geo_attrs}>'
+            f'<summary><h2>{name}</h2>'
+            f'<span class="glance"><span class="dist"></span>'
+            f'<span class="status">{n} program{"s" if n != 1 else ""}</span></span></summary>'
+            f'<p class="meta">{" · ".join(meta_parts)}</p>'
+            f'<div class="schedule" data-days="1">{schedule}</div>'
+            f'<ul class="calendars">{lis}</ul>'
+            "</details>"
         )
-    when = datetime.fromisoformat(generated_at_iso).astimezone().strftime("%b %d, %Y %I:%M %p")
+    when = datetime.fromisoformat(generated_at_iso).astimezone(TZ).strftime("%b %d, %Y %I:%M %p")
     summary = (
         f"{len(pools_list)} pools · {total_cals} calendars · updated {when}"
     )
@@ -378,10 +468,9 @@ def render_site(out, pools_list, generated_at_iso, total_cals):
     (out / "index.html").write_text(index_html, encoding="utf-8")
 
     # sitemap.xml
-    today = datetime.now(TZ).date().isoformat()
     urls = [f"{SITE_URL}/"] + [f"{SITE_URL}/pools/{p['id']}/" for p in pools_list]
     sitemap_body = "\n".join(
-        f"  <url><loc>{u}</loc><lastmod>{today}</lastmod><changefreq>daily</changefreq></url>"
+        f"  <url><loc>{u}</loc><lastmod>{today.isoformat()}</lastmod><changefreq>daily</changefreq></url>"
         for u in urls
     )
     sitemap = (

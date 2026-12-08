@@ -1,5 +1,6 @@
 public/*
 !public/CNAME
 !public/style.css
+!public/schedule.js
 __pycache__/
 .claude/settings.local.json

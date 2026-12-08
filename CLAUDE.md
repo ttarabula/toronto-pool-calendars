@@ -12,7 +12,7 @@ Generates a static site of subscribable ICS calendars — one per (Toronto aquat
 python3 build_calendars.py --output-dir public
 ```
 
-Python 3.9+ standard library only (uses `zoneinfo`). Everything under `public/` except `CNAME` and `style.css` is generated: `index.html`, `pools/<id>/index.html` per-pool pages, `pools/<id>/<slug>.ics` feeds, `pools.json`, `sitemap.xml`, `robots.txt`. Local preview: `python3 -m http.server --directory public` then `http://localhost:8000`.
+Python 3.9+ standard library only (uses `zoneinfo`). Everything under `public/` except `CNAME`, `style.css` and `schedule.js` is generated (new checked-in files there also need a `.gitignore` exception): `index.html`, `pools/<id>/index.html` per-pool pages, `pools/<id>/<slug>.ics` feeds, `pools/<id>/all.ics` combined feeds, `pools.json`, `sitemap.xml`, `robots.txt`. Local preview: `python3 -m http.server --directory public` then `http://localhost:8000`.
 
 There's no test suite — verify changes by running the build and inspecting the output (counts on stderr, generated files, the local preview). The build is the only check.
 
@@ -20,7 +20,9 @@ At the end of every run, `sanity_check()` calls `sys.exit(1)` if the output shap
 
 ### Templates
 
-`templates/index.html` and `templates/pool.html` are checked in. Placeholders use HTML-comment syntax — e.g. `<!-- {{pools_html}} -->` — so they don't collide with CSS `{}` or template engines. `build_calendars.py`'s `_render()` does plain string substitution; if you add a placeholder, make sure the exact string matches. The index page lists all pools (SSR'd so crawlers see the content in HTML); per-pool pages are standalone landing pages for SEO and shareable deep-links.
+`templates/index.html` and `templates/pool.html` are checked in. Placeholders use HTML-comment syntax — e.g. `<!-- {{pools_html}} -->` — so they don't collide with CSS `{}` or template engines. `build_calendars.py`'s `_render()` does plain string substitution; if you add a placeholder, make sure the exact string matches. The index page lists all pools as collapsed `<details>` blocks (SSR'd so crawlers see the content in HTML), each with today's sessions and its calendar links; per-pool pages are standalone landing pages for SEO and shareable deep-links, with a 7-day schedule.
+
+Schedules are baked in at build time, but the build lands mid-morning and pages are served all day, so `public/schedule.js` trims them in the browser against the current Toronto time: drops past days, dims finished sessions, relabels Today/Tomorrow, honours `data-days` (the index ships 2 days and shows 1), and fills each collapsed index row's now/next status line (the SSR fallback is the program count). The index's "Sort by distance" button uses browser geolocation against each pool's `data-lat`/`data-lng`; location never leaves the browser.
 
 ## Deployment
 
@@ -37,14 +39,14 @@ The join key column is named differently in each CSV: `Location ID` (with a spac
 
 Map links: if coords are present they point at exact lat/lng (`?query=<lat>,<lng>`); otherwise they fall back to a text search of `"<pool name>, <address>, Toronto"`.
 
-Filters, in order: swim-related course title (`title.lower()` contains any of `swim`, `aqua`, `water`, `pool`, `dive`); date is today or later; group by `(location_id, course_title)`. This keyword-based filter intentionally replaces the old single-pool `Course Title == "Lane Swim"` exact match — variants like "Lane Swim: Older Adult" are now their own calendars rather than being excluded.
+Filters, in order: swim-related course title (`title.lower()` contains any of `swim`, `aqua`, `water`, `pool`, `dive`); date is today or later; drop exact-duplicate slots (upstream lists some sessions twice under different `Section`s, e.g. "Swim - Drop-In" and "Reserve a Spot - …"; the lowest `_id` wins); group by `(location_id, course_title)`. This keyword-based filter intentionally replaces the old single-pool `Course Title == "Lane Swim"` exact match — variants like "Lane Swim: Older Adult" are now their own calendars rather than being excluded.
 
 Not every location in drop-in.csv is present in the facilities CSV (a handful drop through on any given day). The script falls back to `Location <id>` with no address when the join fails — don't hard-require facility data.
 
 ## ICS details
 
 - Events are timezone-aware (`TZID=America/Toronto`) and the ICS file embeds a full `VTIMEZONE` with DST rules so importers don't resolve the zone themselves.
-- Event UIDs are deterministic: `uuid5(UID_NAMESPACE, row["_id"])`. Same underlying session → same UID → calendar clients update in place rather than duplicating on re-subscribe.
+- Event UIDs are deterministic: `uuid5(UID_NAMESPACE, row["_id"])`. Same underlying session → same UID → calendar clients update in place rather than duplicating on re-subscribe. The combined `all.ics` feed (only for pools with 2+ courses) salts with `"all:"` so its UIDs don't collide with the per-course feeds; per-course UIDs must stay unsalted or existing subscribers get duplicates.
 - `escape_ics` expects **real `\n` newlines** in its input and emits the ICS `\n` escape. Don't pre-escape newlines before passing through — that was a bug during initial development (double-escape produced literal `\\n` in the output).
 
 ## Subscription URL forms (for the index page)

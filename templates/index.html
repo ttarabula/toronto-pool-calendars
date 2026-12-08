@@ -19,9 +19,9 @@
 <body>
 <h1>Toronto Pool Calendars</h1>
 <p class="lede">Subscribe to the free drop-in swim schedule for any City of Toronto aquatic centre. Updated daily from the city's open data — no download, no account, no app.</p>
-<p class="lede" style="font-size: 0.9em;">Tap <strong>Subscribe</strong> on iOS/macOS to add to Apple Calendar, or <strong>Google</strong> to add to Google Calendar. The calendar keeps itself up to date as the city publishes new sessions.</p>
+<p class="lede" style="font-size: 0.9em;">Open a pool to see today's swims. Tap <strong>Subscribe</strong> on iOS/macOS to add to Apple Calendar, or <strong>Google</strong> to add to Google Calendar — or pick <strong>All programs</strong> to get every swim at that pool in one calendar. Subscribed calendars keep themselves up to date as the city publishes new sessions.</p>
 <input id="filter" type="search" placeholder="Filter by pool name, address, or course…" aria-label="Filter calendars" autocomplete="off">
-<p class="meta"><!-- {{summary_line}} --></p>
+<p class="meta"><!-- {{summary_line}} --><button id="near-me" type="button" hidden>Sort by distance</button></p>
 <p id="no-matches" hidden>No pools match your filter.</p>
 <div id="pools">
 <!-- {{pools_html}} -->
@@ -31,20 +31,50 @@
   <p>Schedules can change at short notice for closures, holidays, and maintenance. Always confirm with the official <a href="https://www.toronto.ca/explore-enjoy/parks-recreation/program-activities/swim-water-activities/swimming-water-play/">City swimming page</a> before heading out.</p>
   <p><a href="https://github.com/ttarabula/toronto-pool-calendars">Source on GitHub</a></p>
 </footer>
+<script src="schedule.js" defer></script>
 <script>
 (() => {
   const filterInput = document.getElementById('filter');
   const noMatches = document.getElementById('no-matches');
-  const container = document.getElementById('pools');
+  const sections = [...document.querySelectorAll('#pools details')];
   filterInput.addEventListener('input', () => {
     const q = filterInput.value.trim().toLowerCase();
-    let visible = 0;
-    for (const section of container.querySelectorAll('section')) {
-      const match = !q || (section.dataset.search || '').includes(q);
-      section.hidden = !match;
-      if (match) visible++;
-    }
-    noMatches.hidden = visible > 0;
+    const matches = sections.filter(s => !q || (s.dataset.search || '').includes(q));
+    for (const s of sections) s.hidden = !matches.includes(s);
+    // Expand a short result list so the schedule is visible without another click.
+    if (q && matches.length <= 3) for (const s of matches) s.open = true;
+    noMatches.hidden = matches.length > 0;
+  });
+
+  // Sort by distance from the viewer. Location never leaves the browser.
+  const nearMe = document.getElementById('near-me');
+  const container = document.getElementById('pools');
+  if (!('geolocation' in navigator)) return;
+  nearMe.hidden = false;
+  nearMe.addEventListener('click', () => {
+    nearMe.disabled = true;
+    nearMe.textContent = 'Locating…';
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      const rad = d => d * Math.PI / 180;
+      const km = s => {
+        if (!s.dataset.lat) return Infinity;
+        const dLat = rad(s.dataset.lat - coords.latitude);
+        const dLng = rad(s.dataset.lng - coords.longitude);
+        const a = Math.sin(dLat / 2) ** 2 +
+          Math.cos(rad(coords.latitude)) * Math.cos(rad(s.dataset.lat)) * Math.sin(dLng / 2) ** 2;
+        return 12742 * Math.asin(Math.sqrt(a));
+      };
+      const dist = new Map(sections.map(s => [s, km(s)]));
+      for (const s of [...sections].sort((a, b) => dist.get(a) - dist.get(b))) {
+        const d = dist.get(s);
+        s.querySelector('.dist').textContent = d === Infinity ? '' : `${d < 10 ? d.toFixed(1) : Math.round(d)} km`;
+        container.appendChild(s);
+      }
+      nearMe.textContent = 'Sorted by distance';
+    }, () => {
+      nearMe.disabled = false;
+      nearMe.textContent = 'Location unavailable — try again';
+    }, { maximumAge: 600000, timeout: 15000 });
   });
 })();
 </script>
