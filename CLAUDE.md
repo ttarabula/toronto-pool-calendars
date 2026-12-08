@@ -12,7 +12,7 @@ Generates a static site of subscribable ICS calendars — one per (Toronto aquat
 python3 build_calendars.py --output-dir public
 ```
 
-Python 3.9+ standard library only (uses `zoneinfo`). Everything under `public/` except `CNAME`, `style.css` and `schedule.js` is generated (new checked-in files there also need a `.gitignore` exception): `index.html`, `pools/<id>/index.html` per-pool pages, `pools/<id>/<slug>.ics` feeds, `pools/<id>/all.ics` combined feeds, `pools.json`, `sitemap.xml`, `robots.txt`. Local preview: `python3 -m http.server --directory public` then `http://localhost:8000`.
+Python 3.9+ standard library only (uses `zoneinfo`). Everything under `public/` except `CNAME`, `style.css`, `schedule.js` and `icon.svg` (favicon + header mark) is generated (new checked-in files there also need a `.gitignore` exception): `index.html`, `pools/<id>/index.html` per-pool pages, `pools/<id>/<slug>.ics` feeds, `pools/<id>/all.ics` combined feeds, `pools.json`, `sitemap.xml`, `robots.txt`. Local preview: `python3 -m http.server --directory public` then `http://localhost:8000`.
 
 There's no test suite — verify changes by running the build and inspecting the output (counts on stderr, generated files, the local preview). The build is the only check.
 
