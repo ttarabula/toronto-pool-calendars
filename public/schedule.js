@@ -17,16 +17,25 @@
     const [h, m] = hhmm.split(':').map(Number);
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
   };
+  // Leaves the SSR fallback (program count) alone if the baked-in days don't
+  // reach today, rather than wrongly claiming there are no swims.
   const glance = (schedule, status) => {
-    const upcoming = [...schedule.querySelectorAll('li[data-end]')]
-      .filter(li => li.dataset.end > now);
-    const li = upcoming[0];
-    const title = li && li.lastChild.textContent.trim();
-    status.classList.toggle('live', !!li && li.dataset.start <= now);
-    if (!li) status.textContent = 'No swims today';
-    else if (li.dataset.start <= now) status.textContent = `Now: ${title} until ${clock(li.dataset.end.slice(11))}`;
-    else if (li.dataset.start.startsWith(today)) status.textContent = `Next: ${title} ${clock(li.dataset.start.slice(11))}`;
-    else status.textContent = `Tomorrow: ${title} ${clock(li.dataset.start.slice(11))}`;
+    const todayBlock = schedule.querySelector(`.day[data-date="${today}"]`);
+    if (!todayBlock) return;
+    const li = [...schedule.querySelectorAll('li[data-end]')]
+      .find(li => li.dataset.end > now);
+    if (!li) {
+      status.textContent = todayBlock.querySelector('li') ? 'No more swims today' : 'No swims today';
+      return;
+    }
+    const title = li.lastChild.textContent.trim();
+    const date = li.dataset.start.slice(0, 10);
+    const day = date === today ? 'Next' : date === tomorrow ? 'Tomorrow'
+      : li.closest('.day').querySelector('h3').textContent;
+    status.classList.toggle('live', li.dataset.start <= now);
+    status.textContent = li.dataset.start <= now
+      ? `Now: ${title} until ${clock(li.dataset.end.slice(11))}`
+      : `${day}: ${title} ${clock(li.dataset.start.slice(11))}`;
   };
 
   for (const schedule of document.querySelectorAll('.schedule')) {

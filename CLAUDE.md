@@ -22,11 +22,11 @@ At the end of every run, `sanity_check()` calls `sys.exit(1)` if the output shap
 
 `templates/index.html` and `templates/pool.html` are checked in. Placeholders use HTML-comment syntax — e.g. `<!-- {{pools_html}} -->` — so they don't collide with CSS `{}` or template engines. `build_calendars.py`'s `_render()` does plain string substitution; if you add a placeholder, make sure the exact string matches. The index page lists all pools as collapsed `<details>` blocks (SSR'd so crawlers see the content in HTML), each with today's sessions and its calendar links; per-pool pages are standalone landing pages for SEO and shareable deep-links, with a 7-day schedule.
 
-Schedules are baked in at build time, but the build lands mid-morning and pages are served all day, so `public/schedule.js` trims them in the browser against the current Toronto time: drops past days, dims finished sessions, relabels Today/Tomorrow, honours `data-days` (the index ships 2 days and shows 1), and fills each collapsed index row's now/next status line (the SSR fallback is the program count). The index's "Sort by distance" button uses browser geolocation against each pool's `data-lat`/`data-lng`; location never leaves the browser.
+Schedules are baked in at build time, but builds land at unpredictable times and pages are served all day, so `public/schedule.js` trims them in the browser against the current Toronto time: drops past days, dims finished sessions, relabels Today/Tomorrow, honours `data-days` (the index ships 3 days and shows 1), and fills each collapsed index row's now/next status line (the SSR fallback is the program count). The index's "Sort by distance" button uses browser geolocation against each pool's `data-lat`/`data-lng`; location never leaves the browser.
 
 ## Deployment
 
-`.github/workflows/build.yml` runs daily (~6am Toronto), on push to `main`, and on manual dispatch. It executes `build_calendars.py`, uploads `public/` as the Pages artifact, and deploys via `actions/deploy-pages` — no `gh-pages` branch, no commit spam. One-time: **Settings → Pages → Source: GitHub Actions**.
+`.github/workflows/build.yml` runs twice daily (~6am and ~6pm Toronto — GitHub routinely starts scheduled runs 8–20h late or drops them, so the second cron is redundancy), on push to `main`, and on manual dispatch. `deploy-pages` intermittently fails with "No artifacts named github-pages" right after a successful upload; the workflow waits 30s and retries the deploy once. It executes `build_calendars.py`, uploads `public/` as the Pages artifact, and deploys via `actions/deploy-pages` — no `gh-pages` branch, no commit spam. One-time: **Settings → Pages → Source: GitHub Actions**.
 
 ## Data pipeline
 

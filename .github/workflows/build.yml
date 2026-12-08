@@ -2,7 +2,9 @@ name: Build and deploy pool calendars
 
 on:
   schedule:
-    - cron: '0 10 * * *'   # ~6am America/Toronto year-round
+    # ~6am and ~6pm Toronto. GitHub often starts scheduled runs many hours
+    # late (or drops them), so the second run is redundancy, not a refresh.
+    - cron: '0 10,22 * * *'
   push:
     branches: [main]
   workflow_dispatch:
@@ -21,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -36,4 +38,12 @@ jobs:
         with:
           path: public
       - id: deploy
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      # deploy-pages intermittently can't see the artifact uploaded seconds
+      # earlier ("No artifacts named github-pages"); wait and retry once.
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5

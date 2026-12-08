@@ -39,9 +39,10 @@ UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "toronto-pool-calendars.v1")
 ALL_SLUG = "all"
 ALL_TITLE = "All programs"
 SCHEDULE_DAYS_POOL = 7
-# The index only needs "today", but the build lands mid-morning, so ship the
-# next day too and let schedule.js pick whichever is current in the browser.
-SCHEDULE_DAYS_INDEX = 2
+# The index only needs "today", but scheduled builds often start many hours
+# late (or get dropped), so ship a few days and let schedule.js pick whichever
+# is current in the browser.
+SCHEDULE_DAYS_INDEX = 3
 
 VTIMEZONE = [
     "BEGIN:VTIMEZONE",
